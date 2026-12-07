@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install pytest
+        run: pip install pytest
+      - name: Run tests
+        run: python -m pytest -q
+      - name: Dogfood — audit the bundled examples
+        run: |
+          python skill_guard.py examples/good-skill.md
+          if python skill_guard.py examples/risky-skill.md; then
+            echo "risky example should have failed the audit" && exit 1
+          fi
