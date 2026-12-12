@@ -64,6 +64,12 @@
   footer { color:var(--muted); font-size:13px; margin-top:24px; }
   a { color:var(--accent); }
   .hidden { display:none; }
+  textarea.dragover { border-color:var(--accent); outline:2px dashed var(--accent); outline-offset:-6px; }
+  .upload-label { display:inline-block; margin:0; background:transparent; color:var(--text);
+                  border:1px solid var(--line); border-radius:8px; padding:10px 16px;
+                  font-weight:600; font-size:14px; cursor:pointer; }
+  .upload-label:hover { filter:brightness(1.1); }
+  .hint.error { color:var(--red); }
 </style>
 </head>
 <body>
@@ -78,6 +84,11 @@
   <div class="card">
     <label for="skill">SKILL.md content</label>
     <textarea id="skill" placeholder="Paste a SKILL.md file here, load an example, or fetch one from GitHub below."></textarea>
+    <div class="row">
+      <label class="upload-label" for="fileInput">Attach a file (.md, .txt, .pdf)</label>
+      <input type="file" id="fileInput" accept=".md,.markdown,.txt,.pdf,text/markdown,text/plain,application/pdf" hidden>
+      <span class="hint" id="uploadMsg" style="margin-top:0">or drag &amp; drop a file onto the box above — it is read in your browser, never uploaded.</span>
+    </div>
     <div class="row">
       <button id="auditBtn">Audit this skill</button>
       <button class="secondary" id="safeBtn">Load safe example</button>
@@ -353,6 +364,95 @@ document.getElementById("copyBtn").addEventListener("click", async ()=>{
   });
   if (!lastReport.findings.length) lines.push("No findings. A clean scan is not a safety guarantee.");
   try { await navigator.clipboard.writeText(lines.join("\n")); } catch(e){}
+});
+
+// Direct file upload: .md/.markdown/.txt are read as text; PDF text is
+// extracted in the browser with pdf.js (loaded from CDN only when a PDF
+// is chosen). The file never leaves the browser.
+const uploadMsg = document.getElementById("uploadMsg");
+function setUploadMsg(text, isError){
+  uploadMsg.textContent = text;
+  uploadMsg.classList.toggle("error", !!isError);
+}
+let pdfJsPromise = null;
+function loadPdfJs(){
+  if (!pdfJsPromise){
+    pdfJsPromise = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+      s.onload = () => {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+        resolve(window.pdfjsLib);
+      };
+      s.onerror = () => reject(new Error("could not load the PDF reader"));
+      document.head.appendChild(s);
+    });
+  }
+  return pdfJsPromise;
+}
+async function extractPdfText(file){
+  const pdfjs = await loadPdfJs();
+  const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+  const lines = [];
+  for (let i = 1; i <= pdf.numPages; i++){
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    let line = "";
+    for (const item of content.items){
+      line += item.str;
+      if (item.hasEOL){ lines.push(line); line = ""; }
+      else line += " ";
+    }
+    if (line.trim()) lines.push(line);
+  }
+  return lines.join("\n");
+}
+async function loadSkillFile(file){
+  if (!file) return;
+  const name = file.name || "file";
+  const lower = name.toLowerCase();
+  try {
+    let text;
+    if (lower.endsWith(".pdf") || file.type === "application/pdf"){
+      setUploadMsg("Reading " + name + " …");
+      text = await extractPdfText(file);
+      if (!text.trim()){
+        setUploadMsg("Could not read any text from " + name +
+          " — it may be a scanned or image-only PDF. Paste the skill text instead.", true);
+        return;
+      }
+    } else if (/\.(md|markdown|txt)$/.test(lower) || file.type.startsWith("text/")){
+      text = await file.text();
+    } else {
+      setUploadMsg("Unsupported file type: " + name +
+        ". Attach a .md, .markdown, .txt or .pdf file.", true);
+      return;
+    }
+    document.getElementById("skill").value = text;
+    setUploadMsg("Loaded " + name + ". Auditing now.");
+    runAudit();
+  } catch (e){
+    setUploadMsg("Could not read " + name + " (" + e.message +
+      "). Try pasting the skill text instead.", true);
+  }
+}
+document.getElementById("fileInput").addEventListener("change", e => {
+  loadSkillFile(e.target.files[0]);
+  e.target.value = "";
+});
+const skillBox = document.getElementById("skill");
+["dragenter", "dragover"].forEach(ev => skillBox.addEventListener(ev, e => {
+  e.preventDefault();
+  skillBox.classList.add("dragover");
+}));
+["dragleave", "drop"].forEach(ev => skillBox.addEventListener(ev, e => {
+  e.preventDefault();
+  skillBox.classList.remove("dragover");
+}));
+skillBox.addEventListener("drop", e => {
+  const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (file) loadSkillFile(file);
 });
 
 // Checks reference table.
